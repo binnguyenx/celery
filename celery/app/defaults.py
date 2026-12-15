@@ -106,6 +106,7 @@ NAMESPACES = Namespace(
         port=Option(type='int'),
         user=Option(type='string'),
         password=Option(type='string'),
+        password_provider=Option(None, type='any'),
         vhost=Option(type='string'),
     ),
     cache=Namespace(

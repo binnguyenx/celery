@@ -3106,6 +3106,106 @@ class test_App:
         self.app.amqp.send_task_message.assert_called_once()
 
 
+def broker_token():
+    return 'token-from-path'
+
+
+class test_broker_password_provider:
+
+    def setup_method(self):
+        self.app.conf.broker_url = 'amqp://svc@localhost//'
+
+    def test_default_is_none(self):
+        assert self.app.conf.broker_password_provider is None
+
+    def test_callable_is_passed_to_connection(self):
+        provider = Mock(return_value='token')
+        self.app.conf.broker_password_provider = provider
+        conn = self.app.connection_for_write()
+        assert conn.password is provider
+        provider.assert_not_called()
+
+    def test_import_path(self):
+        self.app.conf.broker_password_provider = (
+            't.unit.app.test_app:broker_token'
+        )
+        conn = self.app.connection_for_read()
+        assert conn.password is broker_token
+
+    def test_called_on_each_connect(self):
+        tokens = iter(['token-1', 'token-2'])
+        self.app.conf.broker_password_provider = lambda: next(tokens)
+        conn = self.app.connection_for_write()
+        with patch('kombu.transport.pyamqp.Transport.Connection') as amqp_conn:
+            conn.connect()
+            assert amqp_conn.call_args.kwargs['password'] == 'token-1'
+            conn.close()
+            conn.connect()
+            assert amqp_conn.call_args.kwargs['password'] == 'token-2'
+
+    def test_password_argument_takes_precedence(self):
+        self.app.conf.broker_password_provider = 'not.an.importable:path'
+        conn = self.app.connection_for_write(password='explicit')
+        assert conn.password == 'explicit'
+
+    @pytest.mark.parametrize('url', [
+        'amqps://svc@localhost//',
+        'pyamqp://svc@localhost//',
+        'amqp://svc@h1//;amqp://svc@h2//',
+    ])
+    def test_supported_urls(self, url):
+        self.app.conf.broker_url = url
+        self.app.conf.broker_password_provider = broker_token
+        assert self.app.connection_for_write().password is broker_token
+
+    def test_not_callable(self):
+        self.app.conf.broker_password_provider = 42
+        with pytest.raises(ImproperlyConfigured, match='must be a callable'):
+            self.app.connection_for_write()
+
+    def test_import_path_to_non_callable(self):
+        self.app.conf.broker_password_provider = 't.unit.app.test_app:pickle'
+        with pytest.raises(ImproperlyConfigured, match='must be a callable'):
+            self.app.connection_for_write()
+
+    def test_with_broker_password(self):
+        self.app.conf.broker_password = 'static'
+        self.app.conf.broker_password_provider = broker_token
+        with pytest.raises(ImproperlyConfigured, match='set only one'):
+            self.app.connection_for_write()
+
+    @pytest.mark.parametrize('url', [
+        'redis://localhost:6379/0',
+        'memory://',
+    ])
+    def test_unsupported_transport(self, url):
+        self.app.conf.broker_url = url
+        self.app.conf.broker_password_provider = broker_token
+        with pytest.raises(ImproperlyConfigured, match='not supported'):
+            self.app.connection_for_write()
+
+    @pytest.mark.parametrize('url', [
+        'amqp://svc:static@localhost//',
+        'amqp://svc@h1//;amqp://svc:static@h2//',
+    ])
+    def test_password_in_url(self, url):
+        self.app.conf.broker_url = url
+        self.app.conf.broker_password_provider = broker_token
+        with pytest.raises(ImproperlyConfigured, match='URL contains a password'):
+            self.app.connection_for_write()
+
+    def test_hidden_in_humanized_config(self):
+        self.app.conf.broker_password_provider = broker_token
+        assert 'broker_token' not in self.app.conf.humanize()
+
+    def test_app_with_import_path_pickles(self):
+        self.app.conf.broker_password_provider = (
+            't.unit.app.test_app:broker_token'
+        )
+        app = loads(dumps(self.app))
+        assert app.connection_for_write().password is broker_token
+
+
 class test_defaults:
 
     def test_strtobool(self):

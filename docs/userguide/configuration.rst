@@ -117,6 +117,7 @@ For a complete Django example, see :ref:`django-first-steps`.
 ``BROKER_HEARTBEAT``                       :setting:`broker_heartbeat`
 ``BROKER_LOGIN_METHOD``                    :setting:`broker_login_method`
 ``BROKER_NATIVE_DELAYED_DELIVERY_QUEUE_TYPE`` :setting:`broker_native_delayed_delivery_queue_type`
+``BROKER_PASSWORD_PROVIDER``               :setting:`broker_password_provider`
 ``BROKER_POOL_ACQUIRE_TIMEOUT``            :setting:`broker_pool_acquire_timeout`
 ``BROKER_POOL_LIMIT``                      :setting:`broker_pool_limit`
 ``BROKER_USE_SSL``                         :setting:`broker_use_ssl`
@@ -3650,6 +3651,64 @@ Also, this option doesn't work when `broker_connection_retry` is `False`.
 Default: ``"AMQPLAIN"``.
 
 Set custom amqp login method.
+
+.. setting:: broker_password_provider
+
+``broker_password_provider``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. versionadded:: 5.8
+
+:transports supported: ``pyamqp``
+
+Default: Disabled.
+
+A callable, or the import path of one, that returns the broker password.
+It is called every time a broker connection is opened, reconnections
+included, so it can return a short-lived credential such as an OAuth2 token,
+an AWS IAM token or a password leased from HashiCorp Vault. A worker that
+loses its connection after the old credential expired reconnects with a
+fresh one.
+
+The callable takes no arguments and returns a string. It runs on every
+connection attempt, so cache the credential yourself if fetching it is
+expensive, and make it thread-safe if your app uses threads. Prefer the
+import path form: it can be set from a configuration module or an
+environment variable, and it survives pickling the app (needed by the
+``spawn`` start method).
+
+Example:
+
+.. code-block:: python
+
+    # myapp/auth.py
+    def get_rabbitmq_token():
+        return token_cache.get_or_refresh()
+
+    # celeryconfig.py
+    broker_url = 'amqps://svc-celery@rabbitmq.example.com//'
+    broker_password_provider = 'myapp.auth:get_rabbitmq_token'
+
+Celery raises :exc:`~celery.exceptions.ImproperlyConfigured` when
+the setting cannot work as configured:
+
+- The broker transport is not ``pyamqp`` (``amqp://``, ``amqps://`` or
+  ``pyamqp://``). Other transports do not call the provider.
+  The Redis transport takes a redis-py ``CredentialProvider`` through
+  the ``credential_provider`` query parameter of the broker URL instead,
+  for example
+  ``redis://svc@redis:6379/0?credential_provider=myapp.auth.TokenProvider``.
+- The broker URL, or one of its failover alternates, contains a password,
+  because the password in the URL would be used instead.
+- ``broker_password`` is set as well.
+
+.. note::
+
+    With kombu 5.7, switching to a failover alternate of
+    :setting:`broker_url` drops the password given outside the URL,
+    whether it comes from this setting or from ``broker_password``.
+    Until kombu fixes this, do not combine this setting with failover
+    alternates.
 
 .. setting:: broker_native_delayed_delivery_queue_type
 

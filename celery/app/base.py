@@ -1297,10 +1297,13 @@ class Celery:
                     transport_options=None, heartbeat=None,
                     login_method=None, failover_strategy=None, **kwargs):
         conf = self.conf
-        return self.amqp.Connection(
+        password_provider = None
+        if not password:
+            password_provider = self._get_broker_password_provider()
+        connection = self.amqp.Connection(
             url,
             userid or conf.broker_user,
-            password or conf.broker_password,
+            password or password_provider or conf.broker_password,
             virtual_host or conf.broker_vhost,
             port or conf.broker_port,
             transport=transport or conf.broker_transport,
@@ -1317,6 +1320,57 @@ class Celery:
                 'broker_connection_timeout', connect_timeout
             ),
         )
+        if password_provider is not None:
+            self._check_broker_password_provider(connection, password_provider)
+        return connection
+
+    def _get_broker_password_provider(self):
+        """Return the callable set by :setting:`broker_password_provider`."""
+        provider = self.conf.broker_password_provider
+        if not provider:
+            return None
+        if isinstance(provider, str):
+            provider = symbol_by_name(provider)
+        if not callable(provider):
+            raise ImproperlyConfigured(
+                f'broker_password_provider must be a callable or the import '
+                f'path of one, not {provider!r}.'
+            )
+        if self.conf.broker_password:
+            raise ImproperlyConfigured(
+                'broker_password and broker_password_provider are both set: '
+                'set only one of them.'
+            )
+        return provider
+
+    @staticmethod
+    def _check_broker_password_provider(connection, provider):
+        from kombu.transport import get_transport_cls
+        from kombu.transport.pyamqp import Transport as AMQPTransport
+        from kombu.utils.url import parse_url
+
+        # Only kombu's pyamqp transport calls a callable password on every
+        # connection attempt (kombu 5.7). Others would send the function
+        # itself as the password, which fails with an obscure error.
+        transport_cls = get_transport_cls(connection.transport_cls)
+        if not issubclass(transport_cls, AMQPTransport):
+            raise ImproperlyConfigured(
+                f'broker_password_provider is not supported by the '
+                f'{connection.transport_cls!r} transport: only the pyamqp '
+                f'transport (amqp://, amqps://, pyamqp://) refreshes the '
+                f'password on each connection.'
+            )
+        if connection.password is not provider or any(
+            '://' in url and parse_url(url).get('password')
+            for url in connection.alt
+        ):
+            # kombu prefers a password in the URL to the password argument,
+            # so the provider would never be called.
+            raise ImproperlyConfigured(
+                'The broker URL contains a password, which would be used '
+                'instead of broker_password_provider: remove the password '
+                'from the URL.'
+            )
 
     broker_connection = connection
 
