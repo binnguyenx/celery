@@ -375,6 +375,14 @@ def retry_once_headers(self, *args, max_retries=1,
                      max_retries=max_retries)
 
 
+@shared_task(bind=True, max_retries=1, payload_offload_threshold=1000)
+def retry_with_args(self, *args, retry_args=()):
+    """Task that is retried with other arguments. Returns the last ones."""
+    if self.request.retries:
+        return args
+    raise self.retry(args=retry_args, kwargs={}, countdown=0)
+
+
 @shared_task
 def redis_echo(message, redis_key="redis-echo"):
     """Task that appends the message to a redis list."""
